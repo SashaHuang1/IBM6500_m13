@@ -1,0 +1,175 @@
+---
+title: "Case 31: Measurement Model Assessment"
+author: "Yushan Huang"
+date: today
+format:
+  html:
+    toc: true
+    toc-title: "Contents"
+    toc-depth: 3
+    number-sections: true
+    smooth-scroll: true
+    embed-resources: true
+---
+
+# Purpose and case context
+
+This study note assesses whether two proposed latent constructs adequately represent members' perceptions of the Employees Federal Credit Union. CFA evaluates measurement rather than causal hypotheses. The M08 analysis table identifies Q31–Q34 as predictors of the separate overall rating Q37_r; the M13 assignment instead specifies these items as indicators of operational effectiveness. I follow the M13 specification here without testing the M08 hypotheses.
+
+# Learning notes: CFA and measurement models
+
+A latent construct is not directly observed. Its indicators are observed questionnaire responses. CFA tests a prespecified pattern of relationships between indicators and factors, unlike exploratory factor analysis, which explores possible patterns. A measurement model should be evaluated before interpreting structural relationships. Reliability concerns consistency; convergent validity concerns whether indicators reflect their intended construct; discriminant validity concerns whether constructs are distinguishable.
+
+# Case 31 constructs and indicators
+
+```{r}
+library(haven)
+library(lavaan)
+library(knitr)
+raw <- read_sav("Case 31 Data_efcu_4.sav")
+names(raw) <- tolower(names(raw))
+items <- c("q3","q4","q5","q6","q9_r","q10","q11","q12","q31","q32","q33","q34")
+stopifnot(all(items %in% names(raw)))
+kable(data.frame(Item=items, Factor=rep(c("Employee proficiencies","Operational effectiveness"),c(4,8)), Label=sapply(raw[items],function(x) if(is.null(attr(x,"label"))) "Not labelled" else attr(x,"label"))),row.names=FALSE)
+```
+
+Employee proficiencies covers courtesy, helpfulness, professionalism and availability. Operational effectiveness covers statement frequency, accuracy, comprehensibility, confidentiality and service and loan experiences. These factors may be related because both reflect members' experiences, but employee competence is conceptually distinct from organizational processes. Single-item variables such as loan status, residence, loan rates and overall management rating are not specified as latent factors in this assignment. The M08 table also uses an employee average as a covariate; this CFA instead models its individual indicators.
+
+# Data preparation and reverse coding
+
+```{r}
+names(raw)
+str(raw[items])
+nrow(raw)
+for (v in c("q9","q9_r","q10","q10_r","q11","q12")) {
+  print(v); print(attr(raw[[v]],"labels")); print(table(raw[[v]],useNA="ifany"))
+}
+kable(table(Original=as.numeric(raw$q9),Reversed=as.numeric(raw$q9_r)))
+stopifnot(all(as.numeric(raw$q9_r)==6-as.numeric(raw$q9),na.rm=TRUE))
+```
+
+The original Q9 scale is 1 = too often, 2 = very often, 3 = about right, 4 = not often enough, and 5 = never. The existing q9_r equals 6 minus Q9, so it is retained without another reversal. In this sample only original categories 3 and 4 occur. Frequency is not necessarily a monotonic measure of satisfaction across the full scale.
+
+Q10 is coded 1 = excellent through 4 = poor; Q11 and Q12 label 1 = yes and 2 = no. I retain the exact requested indicators in the original model rather than silently reversing them. Negative loadings may therefore reflect coding direction. Q12 also contains an observed code 3 without a corresponding value label in the supplied file. I treat this as missing rather than guessing its meaning; the original code is preserved in raw. A full questionnaire should confirm this decision. All 128 stored records are used; the SPSS filter variable is not applied because M13 does not specify a residence restriction.
+
+```{r}
+d <- as.data.frame(lapply(raw[items],as.numeric))
+d$q12[!d$q12 %in% c(1,2)] <- NA_real_
+kable(data.frame(Item=items,Missing=colSums(is.na(d)),Mean=sapply(d,mean,na.rm=TRUE),SD=sapply(d,sd,na.rm=TRUE),Min=sapply(d,min,na.rm=TRUE),Max=sapply(d,max,na.rm=TRUE)),digits=3,row.names=FALSE)
+for(v in items) { cat("\n",v,"\n"); print(table(d[[v]],useNA="ifany")) }
+```
+
+# Hypothesized measurement model
+
+```{r}
+measurement_model <- '
+ Employee_Proficiencies =~ q3 + q4 + q5 + q6
+ Operational_Effectiveness =~ q9_r + q10 + q11 + q12 + q31 + q32 + q33 + q34
+'
+```
+
+Each item loads on one factor; the factors are allowed to correlate. With unit latent variances, the continuous covariance model has 78 observed covariance moments and 25 free covariance parameters (12 loadings, 12 residual variances and one factor covariance), giving 53 degrees of freedom. The ordinal estimator uses thresholds and categorical response correlations; its reported degrees of freedom are shown below.
+
+# R/lavaan analysis
+
+The indicators are ordered categorical, including binary items, so I use WLSMV with all indicators declared ordered and unit latent variances. Pairwise available observations are used for categorical sample statistics. Sparse categories, particularly Q11, and the small sample may make estimation unstable. WLSMV is selected because it models thresholds and associations between underlying categorical responses rather than assuming that the observed response codes are continuous normal measurements.
+
+```{r}
+fit <- cfa(measurement_model,data=d,ordered=items,estimator="WLSMV",std.lv=TRUE,missing="pairwise")
+summary(fit,fit.measures=TRUE,standardized=TRUE)
+```
+
+# CFA results
+
+```{r}
+if (!lavInspect(fit,"converged")) stop("CFA did not converge; inspect warnings before interpreting results.")
+fm <- fitMeasures(fit)
+keys <- c("chisq.scaled","df.scaled","pvalue.scaled","cfi.scaled","tli.scaled","rmsea.scaled","rmsea.ci.lower.scaled","rmsea.ci.upper.scaled","srmr")
+kable(data.frame(Measure=keys,Value=unname(fm[keys])),digits=3)
+s <- standardizedSolution(fit)
+loads <- subset(s,op=="=~")
+kable(loads[,c("lhs","rhs","est.std","se","pvalue","ci.lower","ci.upper")],digits=3)
+corrow <- subset(s,op=="~~" & lhs=="Employee_Proficiencies" & rhs=="Operational_Effectiveness")
+kable(corrow,digits=3)
+```
+
+The scaled CFI is `r round(fm['cfi.scaled'],3)`, TLI is `r round(fm['tli.scaled'],3)`, RMSEA is `r round(fm['rmsea.scaled'],3)` and SRMR is `r round(fm['srmr'],3)`. Common reference values are CFI/TLI of .90 or higher and RMSEA/SRMR of .08 or lower. These are guidelines, not proof of validity. Chi-square tests exact fit and should be interpreted alongside approximate fit indices.
+
+```{r}
+loads$Strength <- cut(abs(loads$est.std),c(-Inf,.4,.5,.6,.7,Inf),right=FALSE,labels=c("Very weak","Weak","Moderate","Moderate to strong","Strong"))
+kable(loads[,c("lhs","rhs","est.std","pvalue","Strength")],digits=3)
+```
+
+Indicators below .50 in absolute loading are `r if(any(abs(loads$est.std)<.5,na.rm=TRUE)) paste(loads$rhs[which(abs(loads$est.std)<.5)],collapse=', ') else "none"`. Negative signs require examination of coding and substantive meaning; statistical significance alone is not sufficient.
+
+## Reliability and convergent validity
+
+```{r}
+quality <- do.call(rbind,lapply(split(loads,loads$lhs),function(z){
+ l <- abs(z$est.std); e <- 1-l^2
+ data.frame(Factor=z$lhs[1],CR=if(any(e<0)) NA_real_ else sum(l)^2/(sum(l)^2+sum(e)),AVE=mean(l^2))
+}))
+kable(quality,digits=3,row.names=FALSE)
+```
+
+CR is calculated on standardized underlying responses after orienting indicators by their estimated loading signs; it is not reliability of an unmodified raw sum score. AVE is the mean squared standardized loading. CR of .70 and AVE of .50 are common reference values. These calculations assume uncorrelated residuals and an admissible solution. Mixed coding and sparse categories limit interpretation, particularly for operational effectiveness.
+
+## Discriminant validity
+
+```{r}
+rho <- lavInspect(fit,"cor.lv")[1,2]
+kable(data.frame(Factor=quality$Factor,Sqrt_AVE=sqrt(quality$AVE),Absolute_factor_correlation=abs(rho),Fornell_Larcker=sqrt(quality$AVE)>abs(rho)),digits=3)
+```
+
+The latent correlation is `r round(rho,3)`. The Fornell–Larcker comparison asks whether each factor's square root of AVE exceeds the absolute correlation. It is supplementary evidence rather than a definitive test. A very high correlation would suggest overlap.
+
+## Model diagnostics
+
+```{r}
+print(lavInspect(fit,"post.check"))
+mi <- tryCatch(modificationIndices(fit,sort.=TRUE),error=function(e) NULL)
+if(is.null(mi)) cat("Modification indices are unavailable for this solution.") else kable(head(mi,10),digits=3)
+```
+
+Modification indices are diagnostic only. I do not remove items or correlate residuals solely to improve fit. The operational indicators cover different processes and response formats; a future alternative model would require theoretical justification and comparison with this original model.
+
+# Interpretation and conclusion
+
+```{r}
+#| results: asis
+ok <- isTRUE(lavInspect(fit,"post.check"))
+fitok <- isTRUE(all(fm[c("cfi.scaled","tli.scaled")]>=.90) && all(fm[c("rmsea.scaled","srmr")]<=.08))
+cat("The model",if(ok && fitok) "meets the selected approximate-fit guidelines" else "does not meet all selected fit or admissibility checks", ".\n\n",sep=" ")
+for(i in seq_len(nrow(quality))) {
+ z <- quality[i,]; l <- loads[loads$lhs==z$Factor,]
+ cat("**",gsub("_"," ",z$Factor),":** CR = ",round(z$CR,3),", AVE = ",round(z$AVE,3),". ",sep="")
+ cat(if(isTRUE(z$CR>=.70)) "Composite reliability meets the reference value. " else "Composite reliability does not establish adequate consistency. ")
+ cat(if(isTRUE(z$AVE>=.50)) "AVE supports convergent validity. " else "AVE does not establish adequate convergent validity. ")
+ weak <- l$rhs[which(abs(l$est.std)<.50)]
+ cat(if(length(weak)) paste0("Weak indicators requiring review: ",paste(weak,collapse=", "),".") else "No estimated loading is below .50 in absolute magnitude.","\n\n")
+}
+cat("The strongest standardized indicator is ",loads$rhs[which.max(abs(loads$est.std))],"; the weakest is ",loads$rhs[which.min(abs(loads$est.std))],". ",sep="")
+disc <- isTRUE(all(sqrt(quality$AVE)>abs(rho)))
+cat(if(disc) "The Fornell–Larcker comparison supports distinction between the factors. " else "The Fornell–Larcker comparison does not establish distinction between both factors. ")
+ready <- ok && fitok && disc && isTRUE(all(quality$CR>=.70 & quality$AVE>=.50)) && isTRUE(all(abs(loads$est.std)>=.50 & loads$pvalue<.05))
+cat("\n\n**Overall assessment:** ",if(ready) "The measurement model is provisionally defensible for subsequent structural analysis, subject to verification of item coding and content." else "The evidence does not yet justify proceeding with the full measurement model without qualification. Review the deficient fit, loading, reliability, validity or admissibility checks identified above before testing structural relationships.","\n",sep="")
+```
+
+The most important limitation is the uncertain Q12 category and the heterogeneous operational indicators, together with sparse response categories. Before testing structural hypotheses, the original questionnaire should be checked and any weak indicators or inadmissible estimates investigated. The model should not be treated as established merely because one fit or reliability threshold is satisfied. CFA does not establish causal effects.
+
+# References
+
+- Case 31: Employees Federal Credit Union. SPSS data file and M08 Data Analysis Table, Assignment Keys (course materials).
+- M13: Measurement Model Assessment—Case 31 Federal Credit Union (course instructions).
+- Rosseel, Y. (2012). lavaan: An R package for structural equation modeling. *Journal of Statistical Software, 48*(2), 1–36. https://doi.org/10.18637/jss.v048.i02
+
+# Appendix: Reproducibility and Publication Links
+
+The repository and published report links are provided below.
+
+- [GitHub repository](https://github.com/USERNAME/REPOSITORY)
+- [GitHub Pages report](https://USERNAME.github.io/REPOSITORY/M13_Case31.html)
+
+```{r}
+sessionInfo()
+```
